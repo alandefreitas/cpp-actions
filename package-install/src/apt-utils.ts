@@ -315,6 +315,43 @@ export function getPackagePreferenceTier(packageName: string, baseNames: string[
 }
 
 /**
+ * Parses a Debian/APT package version string into a SemVer version.
+ *
+ * Debian package versions follow `[epoch:]upstream_version[-debian_revision]`
+ * (Debian Policy Manual section 5.6.12). Only `upstream_version` is inspected.
+ *
+ * @param packageVersion - Raw APT package version string
+ * @returns Parsed SemVer version, or null if no numeric version could be extracted
+ */
+export function parseAptPackageVersion(packageVersion: string): semver.SemVer | null {
+    // Strip optional epoch prefix (e.g., "4:" in "4:15.2.0-5ubuntu1")
+    const withoutEpoch = packageVersion.replace(/^\d+:/, '');
+
+    // Strip optional Debian revision (everything after the last hyphen)
+    const lastHyphen = withoutEpoch.lastIndexOf('-');
+    const upstreamVersion = lastHyphen !== -1 ? withoutEpoch.slice(0, lastHyphen) : withoutEpoch;
+
+    // Prefer a leading version at the start of upstream_version (e.g., "16" in "16-20260322",
+    // "15.2.0" in "15.2.0", "14.0.6" in "14.0.6~+rc2") so trailing snapshot or date tokens
+    // inside upstream_version cannot override it.
+    const leadingMatch = upstreamVersion.match(/^(\d+(?:\.\d+){0,2})/);
+    if (leadingMatch !== null) {
+        return semver.coerce(removeSemverLeadingZeros(leadingMatch[1]));
+    }
+
+    // Fallback for non-standard upstream versions that do not start with a digit (e.g., "v1.2.3")
+    const fallbackRegexes = [/(\d+\.\d+\.\d+)/, /(\d+\.\d+)/, /(\d+)/];
+    for (const regex of fallbackRegexes) {
+        const match = upstreamVersion.match(regex);
+        if (match !== null) {
+            return semver.coerce(removeSemverLeadingZeros(match[1]));
+        }
+    }
+
+    return null;
+}
+
+/**
  * Searches APT repositories for packages matching the specified names and version.
  *
  * Queries apt-cache to find available packages and their versions, then filters
@@ -388,38 +425,33 @@ export async function searchAptPackages(
 
         // Check each version against requirements
         for (const packageVersion of packageVersions) {
-            const versionRegexes = [/\d+:(\d+.\d+)-\d+/, /\d+:(\d+)-\d+/, /(\d+\.\d+\.\d+)/, /(\d+\.\d+)/, /(\d+)/];
-            for (const versionRegex of versionRegexes) {
-                const versionMatches = packageVersion.match(versionRegex);
-                if (versionMatches !== null) {
-                    const pkgVersionStr = removeSemverLeadingZeros(versionMatches[1]);
-                    const pkgVersion = semver.coerce(pkgVersionStr);
-                    const satisfies = pkgVersion !== null ? semver.satisfies(pkgVersion, version) : true;
+            const pkgVersion = parseAptPackageVersion(packageVersion);
+            if (pkgVersion === null) {
+                continue;
+            }
+            const satisfies = semver.satisfies(pkgVersion, version);
 
-                    if (!satisfies) {
-                        fnlog(`Package ${packageName}=${packageVersion} version ${pkgVersion} does NOT satisfy ${names.join(', ')} version ${version}`);
-                    } else if (pkgVersion !== null) {
-                        installMatches.push(`${packageName}=${packageVersion}`);
+            if (!satisfies) {
+                fnlog(`Package ${packageName}=${packageVersion} version ${pkgVersion} does NOT satisfy ${names.join(', ')} version ${version}`);
+            } else {
+                installMatches.push(`${packageName}=${packageVersion}`);
 
-                        const isBetterTier = bestMatch === null || pkgTier < bestMatch.tier;
-                        const isSameTier = bestMatch !== null && pkgTier === bestMatch.tier;
-                        const isBetterVersion = bestMatch !== null &&
-                            ((checkLatest && semver.gt(pkgVersion, bestMatch.semverVersion)) ||
-                             (!checkLatest && semver.lt(pkgVersion, bestMatch.semverVersion)));
-                        const isFirstMatch = bestMatch === null;
+                const isBetterTier = bestMatch === null || pkgTier < bestMatch.tier;
+                const isSameTier = bestMatch !== null && pkgTier === bestMatch.tier;
+                const isBetterVersion = bestMatch !== null &&
+                    ((checkLatest && semver.gt(pkgVersion, bestMatch.semverVersion)) ||
+                     (!checkLatest && semver.lt(pkgVersion, bestMatch.semverVersion)));
+                const isFirstMatch = bestMatch === null;
 
-                        if (isFirstMatch || isBetterTier || (isSameTier && isBetterVersion)) {
-                            fnlog(`Package ${packageName}=${packageVersion} version ${pkgVersion} (tier ${pkgTier}) selected as best match for ${names.join(', ')} version ${version}`);
-                            bestMatch = {
-                                packageName: packageName,
-                                packageVersion: packageVersion,
-                                semverVersion: pkgVersion.toString(),
-                                tier: pkgTier,
-                                alternatives: installMatches
-                            };
-                        }
-                    }
-                    break;
+                if (isFirstMatch || isBetterTier || (isSameTier && isBetterVersion)) {
+                    fnlog(`Package ${packageName}=${packageVersion} version ${pkgVersion} (tier ${pkgTier}) selected as best match for ${names.join(', ')} version ${version}`);
+                    bestMatch = {
+                        packageName: packageName,
+                        packageVersion: packageVersion,
+                        semverVersion: pkgVersion.toString(),
+                        tier: pkgTier,
+                        alternatives: installMatches
+                    };
                 }
             }
         }
