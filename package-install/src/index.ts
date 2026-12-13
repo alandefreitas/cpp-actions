@@ -46,6 +46,7 @@ export {
     importGpgKey,
     addAptSource,
     getPackagePreferenceTier,
+    parseAptPackageVersion,
     searchAptPackages,
     installProgramWithApt,
     isAptAvailable,

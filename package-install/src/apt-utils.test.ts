@@ -40,6 +40,7 @@ import {
     importGpgKey,
     addAptSource,
     getPackagePreferenceTier,
+    parseAptPackageVersion,
     PackagePreferenceTier,
     searchAptPackages,
     installProgramWithApt,
@@ -719,6 +720,90 @@ describe('searchAptPackages', () => {
         const result = await searchAptPackages(['gcc'], '*', true);
         expect(result).not.toBeNull();
         expect(result!.packageName).toBe('gcc-12');
+    });
+
+    it('selects latest revision for snapshot packages with dotted Debian revisions (e.g., g++-16 on Ubuntu 26.04)', async () => {
+        mockGetExecOutput
+            .mockResolvedValueOnce({
+                exitCode: 0,
+                stdout: 'g++-16 - GNU C++ compiler\n',
+                stderr: ''
+            })
+            .mockResolvedValueOnce({
+                exitCode: 0,
+                stdout: 'gcc-16 - GNU C compiler\n',
+                stderr: ''
+            })
+            .mockResolvedValueOnce({
+                exitCode: 0,
+                stdout: 'Package: g++-16\nVersions:\n\nDependencies:\n16-20260322-1ubuntu1.1 - \n16-20260322-1ubuntu1 - \nProvides:\n',
+                stderr: ''
+            })
+            .mockResolvedValueOnce({
+                exitCode: 0,
+                stdout: 'Package: gcc-16\nVersions:\n\nDependencies:\n16-20260322-1ubuntu1.1 - \n16-20260322-1ubuntu1 - \nProvides:\n',
+                stderr: ''
+            });
+
+        const result = await searchAptPackages(['g++', 'gcc'], '16', false);
+        expect(result).not.toBeNull();
+        expect(result!.packageName).toBe('g++-16');
+        expect(result!.packageVersion).toBe('16-20260322-1ubuntu1.1');
+        expect(result!.semverVersion).toBe('16.0.0');
+        expect(result!.alternatives).toContain('g++-16=16-20260322-1ubuntu1.1');
+    });
+
+    it('skips package versions that cannot be parsed', async () => {
+        mockGetExecOutput
+            .mockResolvedValueOnce({
+                exitCode: 0,
+                stdout: 'gcc-16 - GNU C compiler\n',
+                stderr: ''
+            })
+            .mockResolvedValueOnce({
+                exitCode: 0,
+                stdout: 'Package: gcc-16\nVersions:\n\nDependencies:\ninvalid-version - \n16-20260322-1ubuntu1.1 - \nProvides:\n',
+                stderr: ''
+            });
+
+        const result = await searchAptPackages(['gcc'], '16', false);
+        expect(result).not.toBeNull();
+        expect(result!.packageVersion).toBe('16-20260322-1ubuntu1.1');
+    });
+});
+
+describe('parseAptPackageVersion', () => {
+    it('parses standard Debian versions', () => {
+        expect(parseAptPackageVersion('15.2.0-16ubuntu1')?.toString()).toBe('15.2.0');
+        expect(parseAptPackageVersion('14.3.0-14ubuntu1.1')?.toString()).toBe('14.3.0');
+        expect(parseAptPackageVersion('0.120.2')?.toString()).toBe('0.120.2');
+        expect(parseAptPackageVersion('0.120')?.toString()).toBe('0.120.0');
+    });
+
+    it('strips epochs before parsing upstream version', () => {
+        expect(parseAptPackageVersion('4:15.2.0-5ubuntu1')?.toString()).toBe('15.2.0');
+        expect(parseAptPackageVersion('1:14.0-1')?.toString()).toBe('14.0.0');
+        expect(parseAptPackageVersion('1:14-1')?.toString()).toBe('14.0.0');
+        expect(parseAptPackageVersion('1:21.1.6-71')?.toString()).toBe('21.1.6');
+    });
+
+    it('ignores dotted numbers in Debian revision for major-only snapshot versions', () => {
+        expect(parseAptPackageVersion('16-20260322-1ubuntu1.1')?.toString()).toBe('16.0.0');
+        expect(parseAptPackageVersion('16-20260322-1ubuntu1')?.toString()).toBe('16.0.0');
+        expect(parseAptPackageVersion('16-20260322-0ubuntu0.26.04.1')?.toString()).toBe('16.0.0');
+        expect(parseAptPackageVersion('16-20260322-1ubuntu1~24.04.1')?.toString()).toBe('16.0.0');
+    });
+
+    it('ignores trailing snapshot and date tokens in upstream version', () => {
+        expect(parseAptPackageVersion('1:22~++20260101012345+abcdef-1~exp1~20260101012345.123')?.toString()).toBe('22.0.0');
+        expect(parseAptPackageVersion('1:14.0.6~+rc2-1~exp1')?.toString()).toBe('14.0.6');
+        expect(parseAptPackageVersion('16~git2026.03.22-1')?.toString()).toBe('16.0.0');
+    });
+
+    it('handles leading zeros, non-standard prefixes, and unparseable strings', () => {
+        expect(parseAptPackageVersion('01.02.03-1')?.toString()).toBe('1.2.3');
+        expect(parseAptPackageVersion('v2.3.4-1')?.toString()).toBe('2.3.4');
+        expect(parseAptPackageVersion('noversion-1')).toBeNull();
     });
 });
 
