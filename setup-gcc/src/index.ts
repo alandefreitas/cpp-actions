@@ -103,6 +103,41 @@ async function addAptRepository(repo: string): Promise<void> {
 }
 
 /**
+ * Lists the bin directories under `%ProgramData%\mingw64` that can hold a
+ * MinGW installed by the Chocolatey `mingw` package.
+ *
+ * The package moves the MinGW it extracts to `%ProgramData%\mingw64`. When
+ * that directory already exists, as on runners with a pre-installed MinGW,
+ * the new MinGW ends up one level deeper, e.g.
+ * `C:\ProgramData\mingw64\install\mingw64\bin`, so every subdirectory is
+ * listed too.
+ *
+ * @returns Candidate bin directories, the top-level ones first
+ */
+function programDataMinGWDirs(): string[] {
+    const root = path.win32.join(process.env['ProgramData'] || 'C:\\ProgramData', 'mingw64');
+    const layouts = (dir: string): string[] => [
+        path.win32.join(dir, 'mingw64', 'bin'),
+        path.win32.join(dir, 'mingw32', 'bin'),
+        path.win32.join(dir, 'bin')
+    ];
+    const dirs = layouts(root);
+    let entries: string[] = [];
+    try {
+        entries = fs.readdirSync(root);
+    } catch {
+        // No MinGW under ProgramData
+    }
+    for (const entry of entries) {
+        if (['mingw64', 'mingw32', 'bin'].includes(entry)) {
+            continue;
+        }
+        dirs.push(...layouts(path.win32.join(root, entry)));
+    }
+    return dirs;
+}
+
+/**
  * Finds the first MinGW gcc.exe in a list of directories whose major version
  * matches, skipping other versions (e.g. a pre-installed MinGW 13 when 16 is
  * requested).
@@ -313,10 +348,11 @@ class SetupGccRunner {
     /**
      * Searches for GCC (MinGW) via Chocolatey on Windows.
      *
-     * Searches the directory where `choco install mingw` deploys
-     * (`<ChocolateyInstall>\lib\mingw\tools\install\mingw64\bin`) and the
-     * known pre-installed MinGW paths. If no GCC with the requested major is
-     * there, installs it via `choco install mingw` and searches again.
+     * Searches the directories where `choco install mingw` extracts
+     * (`<ChocolateyInstall>\lib\mingw\tools\install`) and moves MinGW
+     * (`%ProgramData%\mingw64` and its subdirectories), and the runner's
+     * `C:\mingw64\bin`. If no GCC with the requested major is there,
+     * installs it via `choco install mingw` and searches again.
      *
      * The search does not trust PATH after the install: when a MinGW is
      * already in `C:\ProgramData\mingw64\mingw64\bin`, the package's
@@ -335,13 +371,14 @@ class SetupGccRunner {
 
         const chocoRoot = process.env['ChocolateyInstall'] || 'C:\\ProgramData\\chocolatey';
         const deployDir = path.win32.join(chocoRoot, 'lib', 'mingw', 'tools', 'install');
-        const searchPaths = [
-            path.win32.join(deployDir, 'mingw64', 'bin'),
+        const deployBin = path.win32.join(deployDir, 'mingw64', 'bin');
+        const mingwPaths = (): string[] => [
+            deployBin,
             path.win32.join(deployDir, 'mingw32', 'bin'),
             'C:\\mingw64\\bin',
-            'C:\\ProgramData\\mingw64\\mingw64\\bin',
-            'C:\\ProgramData\\mingw64\\bin'
+            ...programDataMinGWDirs()
         ];
+        let searchPaths = mingwPaths();
 
         // Search known install paths
         const result = await findMinGW(searchPaths, major);
@@ -360,12 +397,12 @@ class SetupGccRunner {
             // Find the exact installable version matching the requested major
             const chocoVersion = this.findInstallableVersion(major);
 
-            // installProgramWithChoco returns null without an install directory,
-            // and puts this one at the front of PATH, ahead of the MinGW the
-            // package script put on PATH
-            const deployBin = searchPaths[0];
+            // installProgramWithChoco returns null without an install directory
             const installResult = await installProgramWithChoco('mingw', chocoVersion ?? undefined, deployBin);
             if (installResult !== null) {
+                // The package moves what it deployed under ProgramData\mingw64,
+                // so list that directory again
+                searchPaths = mingwPaths();
                 const afterInstall = await findMinGW(searchPaths, major);
                 if (afterInstall !== null) {
                     this.outputPath = afterInstall.path;

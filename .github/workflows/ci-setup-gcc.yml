@@ -76,6 +76,12 @@ jobs:
           version: ${{ matrix.version }}
           trace-commands: true
 
+      - name: List the MinGW installations
+        if: ${{ failure() && matrix.compiler == 'mingw' }}
+        run: |
+          find /c/ProgramData/mingw64 /c/ProgramData/chocolatey/lib/mingw /c/mingw64 /c/mingw64-hidden \
+            -maxdepth 5 -name gcc.exe 2>/dev/null || true
+
       - name: Check the compiler version
         env:
           CXX: ${{ steps.setup-cpp.outputs.cxx }}

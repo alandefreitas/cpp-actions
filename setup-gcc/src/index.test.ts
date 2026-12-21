@@ -762,6 +762,25 @@ describe('setup-gcc main', () => {
             expect(core.addPath).toHaveBeenCalledWith(legacyBin);
         });
 
+        it('finds the MinGW the package moved under an existing ProgramData\\mingw64', async () => {
+            // The package moves its install folder to C:\ProgramData\mingw64,
+            // which already exists, so it lands one level deeper
+            const nestedBin = 'C:\\ProgramData\\mingw64\\install\\mingw64\\bin';
+            fakeMinGWs({ [legacyBin]: '15.2.0' }, { [nestedBin]: '16.2.0' });
+            mockInstallProgramWithChoco.mockImplementationOnce(async (_pkg, _version, installDir) => {
+                jest.mocked(fs.readdirSync).mockReturnValue(['mingw64', 'install'] as unknown as ReturnType<typeof fs.readdirSync>);
+                fakeMinGWs({ [legacyBin]: '15.2.0', [nestedBin]: '16.2.0' });
+                return installDir ?? null;
+            });
+            mockExistsSync.mockReturnValue(true);
+            const result = await main(makeInputs({ version: '16' }));
+
+            expect(result.outputPath).toBe(path.win32.join(nestedBin, 'gcc.exe'));
+            expect(result.version).toBe('16.2.0');
+            expect(core.addPath).toHaveBeenCalledWith(nestedBin);
+            jest.mocked(fs.readdirSync).mockReset().mockReturnValue([] as unknown as ReturnType<typeof fs.readdirSync>);
+        });
+
         it('skips wrong version and installs correct one', async () => {
             fakeMinGWs({ [runnerBin]: '13.2.0' }, { [deployBin]: '14.2.0' });
             mockExistsSync.mockReturnValue(true);
