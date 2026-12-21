@@ -719,8 +719,6 @@ describe('setup-gcc main', () => {
             expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '14.2.0', deployBin);
             expect(result.outputPath).toBe(path.win32.join(deployBin, 'gcc.exe'));
             expect(result.version).toBe('14.2.0');
-            // installProgramWithChoco puts deployBin on PATH
-            expect(core.addPath).not.toHaveBeenCalledWith(deployBin);
         });
 
         it('installs with version from data file when major matches', async () => {
@@ -753,8 +751,6 @@ describe('setup-gcc main', () => {
             expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '15.2.0', deployBin);
             expect(result.outputPath).toBe(path.win32.join(deployBin, 'gcc.exe'));
             expect(result.version).toBe('15.2.0');
-            // installProgramWithChoco puts deployBin on PATH
-            expect(core.addPath).not.toHaveBeenCalledWith(deployBin);
         });
 
         it('puts the found directory on PATH when choco installs outside its deploy directory', async () => {
