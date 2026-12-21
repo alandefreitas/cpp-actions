@@ -26,7 +26,7 @@ export { removeGCCPrefix } from './schema';
 
 // Type imports and re-exports
 import { type Inputs } from './schema';
-import { type ProgramResult } from 'package-install';
+import { type ProgramResult, type ChocoProgramResult } from 'package-install';
 
 /**
  * PPAs that publish GCC versions the Ubuntu archive lacks. Neither covers
@@ -100,6 +100,30 @@ async function addAptRepository(repo: string): Promise<void> {
         core.warning(`add-apt-repository ${repo} failed with exit code ${exitCode}. GCC versions from this PPA may not be available.`);
         await removeAptSourcesAddedSince(sourcesBefore);
     }
+}
+
+/**
+ * Finds the first MinGW gcc.exe in a list of directories whose major version
+ * matches, skipping other versions (e.g. a pre-installed MinGW 13 when 16 is
+ * requested).
+ *
+ * @param searchPaths - Directories to search, in order of preference
+ * @param major - The requested GCC major, or null to accept any version
+ * @returns The path and version of the first match, or null if none matches
+ */
+async function findMinGW(searchPaths: string[], major: number | null): Promise<ChocoProgramResult | null> {
+    for (const dir of searchPaths) {
+        const found = await findProgramWithChoco('mingw', 'gcc.exe', [dir]);
+        if (found === null) {
+            continue;
+        }
+        const foundMajor = semver.coerce(found.version, { loose: true })?.major ?? null;
+        if (major === null || foundMajor === major) {
+            return found;
+        }
+        core.info(`Found MinGW GCC ${found.version} at ${found.path} but need major ${major}`);
+    }
+    return null;
 }
 
 export type { Inputs };
@@ -289,9 +313,14 @@ class SetupGccRunner {
     /**
      * Searches for GCC (MinGW) via Chocolatey on Windows.
      *
-     * Searches known MinGW install paths (`C:\mingw64\bin` for runner pre-installed,
-     * `C:\ProgramData\mingw64\bin` for Chocolatey-installed). If not found or the
-     * wrong version, installs via `choco install mingw`.
+     * Searches the directory where `choco install mingw` deploys
+     * (`<ChocolateyInstall>\lib\mingw\tools\install\mingw64\bin`) and the
+     * known pre-installed MinGW paths. If no GCC with the requested major is
+     * there, installs it via `choco install mingw` and searches again.
+     *
+     * The search does not trust PATH after the install: when a MinGW is
+     * already in `C:\ProgramData\mingw64\mingw64\bin`, the package's
+     * install script puts that old one on PATH instead of the one it deployed.
      * Skipped if a binary was already found in user-provided or system paths.
      */
     private async searchChoco(): Promise<void> {
@@ -304,24 +333,24 @@ class SetupGccRunner {
             : null;
         const major = parsed?.major ?? null;
 
+        const chocoRoot = process.env['ChocolateyInstall'] || 'C:\\ProgramData\\chocolatey';
+        const deployDir = path.win32.join(chocoRoot, 'lib', 'mingw', 'tools', 'install');
         const searchPaths = [
+            path.win32.join(deployDir, 'mingw64', 'bin'),
+            path.win32.join(deployDir, 'mingw32', 'bin'),
             'C:\\mingw64\\bin',
+            'C:\\ProgramData\\mingw64\\mingw64\\bin',
             'C:\\ProgramData\\mingw64\\bin'
         ];
 
         // Search known install paths
-        const result = await findProgramWithChoco('mingw', 'gcc.exe', searchPaths);
+        const result = await findMinGW(searchPaths, major);
         if (result !== null) {
-            // Check if version matches the requested major
-            const foundMajor = semver.coerce(result.version, { loose: true })?.major ?? null;
-            if (major === null || foundMajor === major) {
-                this.outputPath = result.path;
-                this.outputVersion = result.version;
-                core.info(`Found MinGW GCC ${result.version} at ${result.path}`);
-                core.endGroup();
-                return;
-            }
-            core.info(`Found MinGW GCC ${result.version} but need major ${major}`);
+            this.outputPath = result.path;
+            this.outputVersion = result.version;
+            core.info(`Found MinGW GCC ${result.version} at ${result.path}`);
+            core.endGroup();
+            return;
         }
 
         // Not found or wrong version — attempt Chocolatey install
@@ -330,15 +359,18 @@ class SetupGccRunner {
 
             // Find the exact installable version matching the requested major
             const chocoVersion = this.findInstallableVersion(major);
-            const installDir = 'C:\\ProgramData\\mingw64\\bin';
 
-            const installResult = await installProgramWithChoco('mingw', chocoVersion ?? undefined, installDir);
+            const installResult = await installProgramWithChoco('mingw', chocoVersion ?? undefined);
             if (installResult !== null) {
-                const afterInstall = await findProgramWithChoco('mingw', 'gcc.exe', searchPaths);
+                const afterInstall = await findMinGW(searchPaths, major);
                 if (afterInstall !== null) {
                     this.outputPath = afterInstall.path;
                     this.outputVersion = afterInstall.version;
+                    // Ahead of the MinGW the package script put on PATH
+                    core.addPath(path.win32.dirname(afterInstall.path));
                     core.info(`Installed MinGW GCC ${afterInstall.version} at ${afterInstall.path}`);
+                } else {
+                    core.info(`choco installed mingw, but no GCC ${major} is in [${searchPaths.join(', ')}]`);
                 }
             }
         } else {
