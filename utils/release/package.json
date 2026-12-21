@@ -1,6 +1,6 @@
 {
   "name": "release-cli",
-  "version": "1.9.6",
+  "version": "1.9.7",
   "private": true,
   "description": "Release orchestration CLI for cpp-actions monorepo",
   "main": "dist/index.js",
