@@ -219,11 +219,12 @@ describe('setup-gcc main', () => {
         mockExistsSync.mockReturnValue(true);
         const result = await main(makeInputs());
 
-        expect(mockExec).toHaveBeenCalledWith(
-            'sudo',
-            ['-n', 'add-apt-repository', '-y', 'ppa:ubuntu-toolchain-r/test'],
-            expect.objectContaining({ ignoreReturnCode: true })
-        );
+        // Both PPAs: /ppa has GCC for new releases, /test for old ones
+        const addRepoCalls = mockExec.mock.calls.filter(([, args]) => args?.includes('add-apt-repository'));
+        expect(addRepoCalls).toEqual([
+            ['sudo', ['-n', 'add-apt-repository', '-y', 'ppa:ubuntu-toolchain-r/ppa'], expect.objectContaining({ ignoreReturnCode: true })],
+            ['sudo', ['-n', 'add-apt-repository', '-y', 'ppa:ubuntu-toolchain-r/test'], expect.objectContaining({ ignoreReturnCode: true })]
+        ]);
         expect(result.outputPath).toBe('/usr/bin/g++-11');
     });
 
@@ -235,11 +236,11 @@ describe('setup-gcc main', () => {
         mockExistsSync.mockReturnValue(true);
         const result = await main(makeInputs());
 
-        expect(mockExec).toHaveBeenCalledWith(
-            'add-apt-repository',
-            ['-y', 'ppa:ubuntu-toolchain-r/test'],
-            expect.objectContaining({ ignoreReturnCode: true })
-        );
+        const addRepoCalls = mockExec.mock.calls.filter(([cmd]) => cmd === 'add-apt-repository');
+        expect(addRepoCalls).toEqual([
+            ['add-apt-repository', ['-y', 'ppa:ubuntu-toolchain-r/ppa'], expect.objectContaining({ ignoreReturnCode: true })],
+            ['add-apt-repository', ['-y', 'ppa:ubuntu-toolchain-r/test'], expect.objectContaining({ ignoreReturnCode: true })]
+        ]);
         expect(result.outputPath).toBe('/usr/bin/g++-11');
     });
 
@@ -253,7 +254,10 @@ describe('setup-gcc main', () => {
         const result = await main(makeInputs());
 
         expect(core.warning).toHaveBeenCalledWith(
-            expect.stringContaining('add-apt-repository failed')
+            expect.stringContaining('add-apt-repository ppa:ubuntu-toolchain-r/ppa failed')
+        );
+        expect(core.warning).toHaveBeenCalledWith(
+            expect.stringContaining('add-apt-repository ppa:ubuntu-toolchain-r/test failed')
         );
         // Should still continue and find GCC via APT
         expect(result.outputPath).toBe('/usr/bin/g++-11');
@@ -269,6 +273,8 @@ describe('setup-gcc main', () => {
         // The signing key download timed out after the source file was written
         jest.mocked(fs.readdirSync)
             .mockReturnValueOnce(['existing.list'] as unknown as ReturnType<typeof fs.readdirSync>)
+            .mockReturnValueOnce(['existing.list', 'ubuntu-toolchain-r-ubuntu-ppa-focal.list'] as unknown as ReturnType<typeof fs.readdirSync>)
+            .mockReturnValueOnce(['existing.list'] as unknown as ReturnType<typeof fs.readdirSync>)
             .mockReturnValueOnce(['existing.list', 'ubuntu-toolchain-r-ubuntu-test-focal.list'] as unknown as ReturnType<typeof fs.readdirSync>);
         mockFindProgramWithApt.mockResolvedValueOnce(nullResult);
         mockFindProgramWithApt.mockResolvedValueOnce({ outputVersion: '9.4.0', outputPath: '/usr/bin/g++-9' });
@@ -277,9 +283,11 @@ describe('setup-gcc main', () => {
         await main(makeInputs());
 
         const rmArgs = sudo ? [...prefix, 'rm', '-f'] : ['-f'];
-        expect(mockExec).toHaveBeenCalledWith(
-            command, [...rmArgs, '/etc/apt/sources.list.d/ubuntu-toolchain-r-ubuntu-test-focal.list'], { ignoreReturnCode: true }
-        );
+        for (const file of ['ubuntu-toolchain-r-ubuntu-ppa-focal.list', 'ubuntu-toolchain-r-ubuntu-test-focal.list']) {
+            expect(mockExec).toHaveBeenCalledWith(
+                command, [...rmArgs, `/etc/apt/sources.list.d/${file}`], { ignoreReturnCode: true }
+            );
+        }
         expect(mockExec).not.toHaveBeenCalledWith(
             command, expect.arrayContaining(['/etc/apt/sources.list.d/existing.list']), expect.anything()
         );

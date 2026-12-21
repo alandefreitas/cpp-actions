@@ -28,8 +28,15 @@ export { removeGCCPrefix } from './schema';
 import { type Inputs } from './schema';
 import { type ProgramResult } from 'package-install';
 
-/** PPA that publishes GCC versions newer than the Ubuntu archive. */
-const TOOLCHAIN_PPA = 'ppa:ubuntu-toolchain-r/test';
+/**
+ * PPAs that publish GCC versions the Ubuntu archive lacks. Neither covers
+ * every case, so setup-gcc adds both and APT installs the highest version:
+ * - `ppa:ubuntu-toolchain-r/ppa` has released GCCs for new Ubuntu releases
+ *   (GCC 11 to 16 for resolute) but nothing for focal.
+ * - `ppa:ubuntu-toolchain-r/test` has GCCs newer than old releases' archives
+ *   (GCC 11 to 16 for focal) but nothing for resolute.
+ */
+const TOOLCHAIN_PPAS = ['ppa:ubuntu-toolchain-r/ppa', 'ppa:ubuntu-toolchain-r/test'];
 
 /** Directory where add-apt-repository writes the source file of a PPA. */
 const APT_SOURCES_DIR = '/etc/apt/sources.list.d';
@@ -72,6 +79,29 @@ async function removeAptSourcesAddedSince(before: Set<string>): Promise<void> {
         }
     }
 }
+/**
+ * Adds a PPA with add-apt-repository, removing what a failed attempt left.
+ *
+ * A failure is only a warning: the PPA may be unreachable, and the GCC
+ * version may still come from the archive or the other PPA.
+ *
+ * @param repo - The PPA, e.g. "ppa:ubuntu-toolchain-r/test"
+ */
+async function addAptRepository(repo: string): Promise<void> {
+    traceCommands.log(`Adding repository "${repo}"`);
+    const sourcesBefore = new Set(listAptSources());
+    let exitCode: number;
+    if (setup_program.isSudoRequired()) {
+        exitCode = await exec.exec('sudo', ['-n', 'add-apt-repository', '-y', repo], { ignoreReturnCode: true });
+    } else {
+        exitCode = await exec.exec('add-apt-repository', ['-y', repo], { ignoreReturnCode: true });
+    }
+    if (exitCode !== 0) {
+        core.warning(`add-apt-repository ${repo} failed with exit code ${exitCode}. GCC versions from this PPA may not be available.`);
+        await removeAptSourcesAddedSince(sourcesBefore);
+    }
+}
+
 export type { Inputs };
 export type { ProgramResult };
 
@@ -349,7 +379,7 @@ class SetupGccRunner {
 
     /**
      * Searches for GCC via APT package manager on Linux.
-     * Adds the ubuntu-toolchain-r test PPA if available.
+     * Adds the ubuntu-toolchain-r PPAs if available.
      * Skipped if a binary was already found or if not on Linux.
      */
     private async searchApt(): Promise<void> {
@@ -377,22 +407,8 @@ class SetupGccRunner {
             addAptRepositoryPath = null;
         }
         if (addAptRepositoryPath !== null && addAptRepositoryPath !== '') {
-            // The test PPA, not ubuntu-toolchain-r/ppa: that one publishes nothing
-            // for focal and nothing newer than GCC 14 for later releases, while the
-            // test PPA has every GCC newer than the release's own archive (GCC 11
-            // to 16 for focal).
-            const repo = TOOLCHAIN_PPA;
-            traceCommands.log(`Adding repository "${repo}"`);
-            const sourcesBefore = new Set(listAptSources());
-            let exitCode: number;
-            if (setup_program.isSudoRequired()) {
-                exitCode = await exec.exec('sudo', ['-n', 'add-apt-repository', '-y', repo], { ignoreReturnCode: true });
-            } else {
-                exitCode = await exec.exec('add-apt-repository', ['-y', repo], { ignoreReturnCode: true });
-            }
-            if (exitCode !== 0) {
-                core.warning(`add-apt-repository failed with exit code ${exitCode}. GCC versions from the ubuntu-toolchain-r PPA may not be available.`);
-                await removeAptSourcesAddedSince(sourcesBefore);
+            for (const repo of TOOLCHAIN_PPAS) {
+                await addAptRepository(repo);
             }
         }
 
