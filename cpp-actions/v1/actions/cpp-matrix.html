@@ -261,6 +261,9 @@
           <a href="../../develop/index.html">develop</a>
         </li>
         <li class="version">
+          <a href="../../v1.9.7/index.html">v1.9.7</a>
+        </li>
+        <li class="version">
           <a href="../../v1.9.6/index.html">v1.9.6</a>
         </li>
         <li class="version">
@@ -384,6 +387,7 @@
   <div class="version-menu">
     <a class="version" href="../../actions/cpp-matrix.html">master</a>
     <a class="version" href="../../develop/actions/cpp-matrix.html">develop</a>
+    <a class="version" href="../../v1.9.7/actions/cpp-matrix.html">v1.9.7</a>
     <a class="version" href="../../v1.9.6/actions/cpp-matrix.html">v1.9.6</a>
     <a class="version" href="../../v1.9.5/actions/cpp-matrix.html">v1.9.5</a>
     <a class="version" href="../../v1.9.4/actions/cpp-matrix.html">v1.9.4</a>
@@ -1383,8 +1387,6 @@ Replace inputs (<code>ccflags</code>, <code>cxxflags</code>, <code>ldflags</code
 
       '
     force-factors: 'mingw: No-Deps
-
-      macos-clang &gt;=23: No-Deps
 
       '
     extra-values: 'vcpkg-packages: \{{#if (not fetch-content)}}fmt\{{/if\}}
