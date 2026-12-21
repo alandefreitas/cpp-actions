@@ -81,6 +81,17 @@ jobs:
           trace-commands: true
           arch: ${{ matrix.arch }}
 
+      # A job named "MinGW 16" must not build with a MinGW 15 that was already
+      # on the runner
+      - name: Check the compiler major
+        if: ${{ contains(fromJSON('["gcc", "clang", "mingw"]'), matrix.compiler) && matrix.major }}
+        env:
+          VERSION_MAJOR: ${{ steps.setup-cpp.outputs.version-major }}
+          EXPECTED_MAJOR: ${{ matrix.major }}
+        run: |
+          set -x
+          [ "$VERSION_MAJOR" = "$EXPECTED_MAJOR" ]
+
       - name: Install packages
         uses: ./package-install
         id: package-install

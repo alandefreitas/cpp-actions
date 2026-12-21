@@ -1,0 +1,93 @@
+name: Setup GCC Tests
+
+# Compilers that only one package source publishes, so each job fails when
+# setup-cpp stops adding that source or cannot install from it. The build
+# matrix cannot catch this: it asks for the newest major on the newest
+# release, which the archive usually has.
+
+on:
+  workflow_call:
+
+jobs:
+  setup-gcc:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Only ppa:ubuntu-toolchain-r/test has GCC 15 for focal (mrdocs's
+          # release build); the focal archive stops at GCC 10
+          - name: 'GCC 15 on ubuntu:20.04 (toolchain-r/test)'
+            runs-on: ubuntu-24.04
+            container: 'ubuntu:20.04'
+            compiler: gcc
+            version: '15'
+            major: 15
+          # Only ppa:ubuntu-toolchain-r/ppa has a released GCC 16 for resolute;
+          # the archive only has a GCC 16 snapshot (16-20260322-*)
+          - name: 'GCC 16.2 on ubuntu:26.04 (toolchain-r/ppa)'
+            runs-on: ubuntu-24.04
+            container: 'ubuntu:26.04'
+            compiler: gcc
+            version: '16.2'
+            major: 16
+          # The cppalliance self-hosted windows-2025 runner has MinGW 13.2 in
+          # C:\ProgramData\mingw64\mingw64\bin, which the mingw Chocolatey
+          # package puts on PATH instead of the MinGW it deploys. Hosted
+          # runners have MinGW in C:\mingw64, so the job moves it there.
+          - name: 'MinGW 16 with an older MinGW on PATH'
+            runs-on: windows-2025
+            container: ''
+            compiler: mingw
+            version: '16'
+            major: 16
+            legacy-mingw: true
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runs-on }}
+    container: ${{ matrix.container || null }}
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Clone cpp-actions
+        uses: actions/checkout@v6
+
+      - name: Move the runner's MinGW to the legacy Chocolatey directory
+        if: ${{ matrix.legacy-mingw }}
+        run: |
+          set -x
+          mkdir -p /c/ProgramData/mingw64
+          if [ ! -d /c/ProgramData/mingw64/mingw64 ]; then
+            mv /c/mingw64 /c/ProgramData/mingw64/mingw64
+          else
+            mv /c/mingw64 /c/mingw64-hidden
+          fi
+          echo 'C:\ProgramData\mingw64\mingw64\bin' >> "$GITHUB_PATH"
+          /c/ProgramData/mingw64/mingw64/bin/g++ --version
+
+      - name: Setup C++
+        uses: ./setup-cpp
+        id: setup-cpp
+        with:
+          compiler: ${{ matrix.compiler }}
+          version: ${{ matrix.version }}
+          trace-commands: true
+
+      - name: Check the compiler version
+        env:
+          CXX: ${{ steps.setup-cpp.outputs.cxx }}
+          VERSION: ${{ steps.setup-cpp.outputs.version }}
+          VERSION_MAJOR: ${{ steps.setup-cpp.outputs.version-major }}
+          EXPECTED_MAJOR: ${{ matrix.major }}
+          EXPECTED_VERSION: ${{ matrix.version }}
+        run: |
+          set -x
+          banner=$("$CXX" --version)
+          echo "$banner"
+          [ "$VERSION_MAJOR" = "$EXPECTED_MAJOR" ]
+          case "$VERSION" in "$EXPECTED_VERSION"*) ;; *) exit 1 ;; esac
+          case "${banner%%$'\n'*}" in *" $EXPECTED_VERSION"*) ;; *) exit 1 ;; esac
+          case "$CXX" in *'\mingw64\mingw64\'*) exit 1 ;; esac
