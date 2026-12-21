@@ -360,14 +360,20 @@ class SetupGccRunner {
             // Find the exact installable version matching the requested major
             const chocoVersion = this.findInstallableVersion(major);
 
-            const installResult = await installProgramWithChoco('mingw', chocoVersion ?? undefined);
+            // installProgramWithChoco returns null without an install directory,
+            // and puts this one at the front of PATH, ahead of the MinGW the
+            // package script put on PATH
+            const deployBin = searchPaths[0];
+            const installResult = await installProgramWithChoco('mingw', chocoVersion ?? undefined, deployBin);
             if (installResult !== null) {
                 const afterInstall = await findMinGW(searchPaths, major);
                 if (afterInstall !== null) {
                     this.outputPath = afterInstall.path;
                     this.outputVersion = afterInstall.version;
-                    // Ahead of the MinGW the package script put on PATH
-                    core.addPath(path.win32.dirname(afterInstall.path));
+                    const foundBin = path.win32.dirname(afterInstall.path);
+                    if (foundBin !== deployBin) {
+                        core.addPath(foundBin);
+                    }
                     core.info(`Installed MinGW GCC ${afterInstall.version} at ${afterInstall.path}`);
                 } else {
                     core.info(`choco installed mingw, but no GCC ${major} is in [${searchPaths.join(', ')}]`);

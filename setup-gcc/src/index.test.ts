@@ -670,9 +670,10 @@ describe('setup-gcc main', () => {
                 }
                 return null;
             });
-            mockInstallProgramWithChoco.mockImplementation(async () => {
+            // Like installProgramWithChoco, null without an install directory
+            mockInstallProgramWithChoco.mockImplementation(async (_pkg, _version, installDir) => {
                 Object.assign(dirs, installs);
-                return 'installed';
+                return installDir ?? null;
             });
         }
 
@@ -715,10 +716,11 @@ describe('setup-gcc main', () => {
             mockExistsSync.mockReturnValue(true);
             const result = await main(makeInputs({ version: '14' }));
 
-            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '14.2.0');
+            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '14.2.0', deployBin);
             expect(result.outputPath).toBe(path.win32.join(deployBin, 'gcc.exe'));
             expect(result.version).toBe('14.2.0');
-            expect(core.addPath).toHaveBeenCalledWith(deployBin);
+            // installProgramWithChoco puts deployBin on PATH
+            expect(core.addPath).not.toHaveBeenCalledWith(deployBin);
         });
 
         it('installs with version from data file when major matches', async () => {
@@ -726,7 +728,7 @@ describe('setup-gcc main', () => {
             mockExistsSync.mockReturnValue(true);
             const result = await main(makeInputs({ version: '15' }));
 
-            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '15.2.0');
+            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '15.2.0', deployBin);
             expect(result.version).toBe('15.2.0');
         });
 
@@ -735,7 +737,7 @@ describe('setup-gcc main', () => {
             mockExistsSync.mockReturnValue(true);
             const result = await main(makeInputs({ version: '9' }));
 
-            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', undefined);
+            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', undefined, deployBin);
             expect(result.version).toBe('9.4.0');
         });
 
@@ -748,10 +750,20 @@ describe('setup-gcc main', () => {
             const result = await main(makeInputs({ version: '15' }));
 
             expect(core.info).toHaveBeenCalledWith(expect.stringContaining('Found MinGW GCC 13.2.0'));
-            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '15.2.0');
+            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '15.2.0', deployBin);
             expect(result.outputPath).toBe(path.win32.join(deployBin, 'gcc.exe'));
             expect(result.version).toBe('15.2.0');
-            expect(core.addPath).toHaveBeenCalledWith(deployBin);
+            // installProgramWithChoco puts deployBin on PATH
+            expect(core.addPath).not.toHaveBeenCalledWith(deployBin);
+        });
+
+        it('puts the found directory on PATH when choco installs outside its deploy directory', async () => {
+            fakeMinGWs({}, { [legacyBin]: '16.2.0' });
+            mockExistsSync.mockReturnValue(true);
+            const result = await main(makeInputs({ version: '16' }));
+
+            expect(result.outputPath).toBe(path.win32.join(legacyBin, 'gcc.exe'));
+            expect(core.addPath).toHaveBeenCalledWith(legacyBin);
         });
 
         it('skips wrong version and installs correct one', async () => {
@@ -759,7 +771,7 @@ describe('setup-gcc main', () => {
             mockExistsSync.mockReturnValue(true);
             const result = await main(makeInputs({ version: '14' }));
 
-            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '14.2.0');
+            expect(mockInstallProgramWithChoco).toHaveBeenCalledWith('mingw', '14.2.0', deployBin);
             expect(result.version).toBe('14.2.0');
         });
 
